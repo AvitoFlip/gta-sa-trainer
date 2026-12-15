@@ -29,10 +29,32 @@ jobs:
         working-directory: launcher
         run: gradle assembleDebug --no-daemon
 
+      - name: Patch game APK (if game/*.apk is present)
+        run: |
+          shopt -s nullglob
+          apks=(game/*.apk)
+          if [ ${#apks[@]} -eq 0 ]; then echo "no game apk - skip"; exit 0; fi
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          echo "build-tools: $BT"
+          mkdir -p out/patched work
+          keytool -genkeypair -keystore work/debug.keystore -storepass android -keypass android \
+            -alias key -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=GTA SA Trainer"
+          patched=0
+          for f in "${apks[@]}"; do
+            b="$(basename "$f")"
+            rc=0
+            python3 tools/patch_apk.py "$f" "work/$b" out/libgtatrainer.so || rc=$?
+            if [ $rc -eq 0 ]; then patched=1; elif [ $rc -ne 3 ]; then exit $rc; fi
+            "$BT/zipalign" -p -f 4 "work/$b" "work/al-$b"
+            "$BT/apksigner" sign --ks work/debug.keystore --ks-pass pass:android --key-pass pass:android "work/al-$b"
+            mv "work/al-$b" "out/patched/$b"
+          done
+          if [ $patched -ne 1 ]; then echo "no libGame.so in any apk"; exit 1; fi
+
       - name: Collect
         run: cp launcher/app/build/outputs/apk/debug/app-debug.apk out/GTASATrainer.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: gta-sa-trainer
-          path: out/*
+          path: out/
