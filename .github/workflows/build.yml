@@ -1,0 +1,38 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build libgtatrainer.so (arm64)
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          mkdir -p out
+          "$CC" -shared -fPIC -O2 -Wall -o out/libgtatrainer.so native/trainer.c -llog -ldl -lm
+          file out/libgtatrainer.so
+
+      - name: Patch libGame.so
+        run: |
+          if [ -f libGame.so ]; then python3 tools/patch_libgame.py libGame.so out/libGame.so; fi
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.7 }
+
+      - name: Build launcher APK
+        working-directory: launcher
+        run: gradle assembleDebug --no-daemon
+
+      - name: Collect
+        run: cp launcher/app/build/outputs/apk/debug/app-debug.apk out/GTASATrainer.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gta-sa-trainer
+          path: out/*
